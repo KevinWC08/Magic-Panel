@@ -689,7 +689,7 @@ INDEX_HTML = """<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Trojan-Go Insight</title><link rel="stylesheet" href="/static/semantic.min.css"><link rel="stylesheet" href="/static/panel.css"></head>
 <body><header class="topbar"><div class="ui container topbar-inner"><div><div class="eyebrow">SECURE PROXY OBSERVABILITY</div><h1>Trojan-Go <span>Insight</span></h1></div>
-<div class="top-actions"><div id="live-state" class="live-state"><i></i><span>正在连接</span></div><button id="refresh" class="ui compact button">立即刷新</button><a href="/setup" class="ui compact button">部署中心</a><button id="reboot-server" class="ui compact red button" type="button">重启服务器</button><form method="post" action="/logout"><button class="ui compact basic inverted button" type="submit">退出</button></form></div></div></header>
+<div class="top-actions"><div id="live-state" class="live-state"><i></i><span>正在连接</span></div><button id="refresh" class="ui compact button">立即刷新</button><button id="reboot-server" class="ui compact red button" type="button">重启服务器</button><form method="post" action="/logout"><button class="ui compact basic inverted button" type="submit">退出</button></form></div></div></header>
 <main class="ui container dashboard"><section id="alert-banner" class="alert-banner hidden"><div class="alert-icon">!</div><div class="alert-content"><strong>检测到需要关注的异常</strong><div id="alert-list"></div></div><button id="dismiss-alerts" class="ui small inverted basic button" type="button">忽略提醒</button></section><div id="error-banner" class="ui negative message hidden"><div class="header">数据源暂时不可用</div><p id="error-text"></p></div>
 <section class="hero"><div><div class="section-label">实时总览</div><h2>节点运行状态</h2><p>实时数据每 2 秒刷新，趋势从服务端最近 2 分钟采样恢复；本周期按计费日累计。</p><div class="billing-summary">计费周期：<span id="billing-period-label">加载中…</span><button id="edit-billing-cycle" class="ui mini basic button" type="button">编辑计费周期</button></div></div><div class="updated">最后更新 <strong id="updated-at">--</strong></div></section>
 <section class="metric-grid">
@@ -732,13 +732,6 @@ document.querySelectorAll(".service-action").forEach(b=>b.addEventListener("clic
 $("deployment-form").addEventListener("submit",async e=>{e.preventDefault();try{const r=await fetch("/api/manage/deployment",{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf()},body:JSON.stringify({domain:$("deployment-domain").value,certbot_email:$("deployment-email").value})});const d=await r.json();if(!r.ok)throw Error(d.error||"保存失败");show("全局部署配置已保存");await load();}catch(e){show(e.message,true);}});$("refresh-status").addEventListener("click",load);$("reboot-from-manage").addEventListener("click",async()=>{if(!confirm("确定重启服务器（需确认）吗？"))return;try{const r=await fetch("/api/manage/server/reboot",{method:"POST",headers:{"X-CSRF-Token":csrf()}});const d=await r.json();if(!r.ok)throw Error(d.error||"重启失败");show("服务器重启命令已发送");}catch(e){show(e.message,true);}});
 load();setInterval(load,10000);
 </script></body></html>"""
-
-
-DEPLOYMENT_HTML = """<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>部署中心 · Trojan-Go Insight</title><link rel="stylesheet" href="/static/semantic.min.css"><link rel="stylesheet" href="/static/panel.css"></head>
-<body data-deploy-page="__PAGE__"><header class="topbar"><div class="ui container topbar-inner"><div><div class="eyebrow">SERVER SETUP · OPERATIONS</div><h1>部署<span>中心</span></h1></div><div class="top-actions"><a href="/" class="ui compact button">返回总览</a><form method="post" action="/logout"><button class="ui compact basic inverted button" type="submit">退出</button></form></div></div></header>
-<main class="ui container dashboard"><nav class="ui four item menu deploy-nav"><a class="item" data-page="setup" href="/setup">1. 部署向导</a><a class="item" data-page="deployments" href="/deployments">2. 部署任务</a><a class="item" data-page="certificates" href="/certificates">3. 域名与证书</a><a class="item" data-page="operations" href="/operations">4. 日常运维</a></nav><div id="deploy-message" class="ui message hidden"></div><section id="deploy-content" class="panel"><div class="ui active inline loader"></div> 正在读取部署状态…</section></main><script src="/static/deployment.js" defer></script></body></html>"""
 
 
 USER_HTML = """<!doctype html>
@@ -838,14 +831,8 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self._html(INDEX_HTML)
             return
-        if path == "/manage":
-            self._redirect("/setup")
-            return
-        if path in ("/setup", "/deployments", "/certificates", "/operations"):
-            if not self._session():
-                self._redirect("/login")
-            else:
-                self._html(DEPLOYMENT_HTML.replace("__PAGE__", path.removeprefix("/")))
+        if path in ("/manage", "/setup", "/deployments", "/certificates", "/operations"):
+            self._redirect("/")
             return
         if path.startswith("/users/"):
             if not self._session():

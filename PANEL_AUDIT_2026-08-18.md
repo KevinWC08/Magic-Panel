@@ -16,6 +16,11 @@
 - TLS 状态直接从当前 Trojan-Go 配置与证书文件计算，不再依赖未写入的状态文件。
 - 安装脚本与 README 统一到 `magic-panel-trojan.service`、`/usr/local/bin/trojan-go`、`/etc/trojan-go/config.json`。
 - 安装脚本与部署代理都会创建 Certbot deploy hook，在续期后重启 `magic-panel-trojan`。
+- setup 脚本与部署代理都会创建 `/var/lib/trojan-go`，确保 systemd 的 WorkingDirectory 存在。
+
+## 产品调整（2026-08-19）
+
+- 已移除 Panel 中的部署中心入口与页面；首次安装、证书申请、Trojan-Go 下载、配置和自启统一由交互式 `install.sh` 完成。
 
 ## 必修问题
 

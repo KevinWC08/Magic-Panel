@@ -31,9 +31,20 @@ while true; do
 done
 unset PANEL_PASSWORD_CONFIRM
 
+while true; do
+  read -r -p "配置 Trojan-Go 的域名: " TROJAN_DOMAIN
+  [[ "${TROJAN_DOMAIN}" == *.* ]] && break
+  echo "请输入完整域名，例如 proxy.example.com。"
+done
+while true; do
+  read -r -p "Certbot 通知邮箱: " CERTBOT_EMAIL
+  [[ "${CERTBOT_EMAIL}" == *@*.* ]] && break
+  echo "请输入有效邮箱。"
+done
+
 echo "安装基础依赖…"
 apt-get update
-DEBIAN_FRONTEND=noninteractive apt-get install -y python3 git openssl curl
+DEBIAN_FRONTEND=noninteractive apt-get install -y python3 git openssl curl certbot unzip
 if command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then
   ufw allow 8000/tcp
   ufw allow 80/tcp
@@ -55,6 +66,7 @@ id trojan-panel >/dev/null 2>&1 || useradd --system --home "${INSTALL_DIR}" --sh
 install -d -m 0750 "${CONFIG_DIR}"
 install -d -o trojan-panel -g trojan-panel -m 0700 "${STATE_DIR}"
 install -d -o root -g root -m 0750 "${LIBEXEC_DIR}"
+install -d -o root -g root -m 0750 /var/lib/trojan-go
 
 install -m 0644 "${INSTALL_DIR}/app/app.py" "${INSTALL_DIR}/app.py"
 install -m 0644 "${INSTALL_DIR}/app/stats_store.py" "${INSTALL_DIR}/stats_store.py"
@@ -70,12 +82,44 @@ chown root:trojan-panel "${CONFIG_DIR}/panel.env"
 chmod 0640 "${CONFIG_DIR}/panel.env"
 unset PANEL_PASSWORD SESSION_SECRET
 
+install -d -o root -g root -m 0750 /etc/trojan-go /var/lib/trojan-go
+if [[ ! -x /usr/local/bin/trojan-go ]]; then
+  echo "下载 Trojan-Go…"
+  TROJAN_ARCH="$(uname -m)"; [[ "${TROJAN_ARCH}" == "x86_64" ]] && TROJAN_ARCH="amd64"; [[ "${TROJAN_ARCH}" == "aarch64" ]] && TROJAN_ARCH="arm64"
+  TROJAN_URL="$(python3 - "${TROJAN_ARCH}" <<'PY'
+import json, sys, urllib.request
+arch = sys.argv[1]
+release = json.load(urllib.request.urlopen('https://api.github.com/repos/p4gefau1t/trojan-go/releases/latest'))
+print(next(asset['browser_download_url'] for asset in release['assets'] if asset['name'] == f'trojan-go-linux-{arch}.zip'))
+PY
+)"
+  curl -fsSL "${TROJAN_URL}" -o /tmp/trojan-go.zip
+  unzip -p /tmp/trojan-go.zip trojan-go > /usr/local/bin/trojan-go
+  chmod 0755 /usr/local/bin/trojan-go
+fi
+if [[ ! -f /etc/letsencrypt/live/${TROJAN_DOMAIN}/fullchain.pem ]]; then
+  echo "申请证书…"
+  certbot certonly --standalone --non-interactive --agree-tos --email "${CERTBOT_EMAIL}" -d "${TROJAN_DOMAIN}"
+fi
+if [[ ! -f /etc/trojan-go/config.json ]]; then
+  TROJAN_PASSWORD="$(openssl rand -hex 24)"
+  python3 - "${TROJAN_DOMAIN}" "${TROJAN_PASSWORD}" <<'PY'
+import json, sys
+from pathlib import Path
+domain, password = sys.argv[1:]
+config = {"run_type": "server", "local_addr": "0.0.0.0", "local_port": 443, "remote_addr": "127.0.0.1", "remote_port": 8000, "password": [password], "ssl": {"cert": f"/etc/letsencrypt/live/{domain}/fullchain.pem", "key": f"/etc/letsencrypt/live/{domain}/privkey.pem", "sni": domain, "fallback_addr": "127.0.0.1", "fallback_port": 8000}, "api": {"enabled": True, "api_addr": "127.0.0.1", "api_port": 10000}}
+Path('/etc/trojan-go/config.json').write_text(json.dumps(config, indent=2) + '\n')
+PY
+  chmod 0600 /etc/trojan-go/config.json
+  echo "Trojan-Go 初始密码：${TROJAN_PASSWORD}"
+fi
+
 install -m 0644 "${INSTALL_DIR}/systemd/trojan-panel.service.example" /etc/systemd/system/trojan-panel.service
 install -m 0644 "${INSTALL_DIR}/systemd/trojan-panel-deploy.service.example" /etc/systemd/system/trojan-panel-deploy.service
 install -m 0644 "${INSTALL_DIR}/systemd/trojan-go.service.example" /etc/systemd/system/magic-panel-trojan.service
 
 systemctl daemon-reload
-systemctl enable --now trojan-panel-deploy trojan-panel
+systemctl enable --now trojan-panel-deploy trojan-panel magic-panel-trojan
 sleep 1
 
 if ! curl -fsS http://127.0.0.1:8000/healthz >/dev/null; then
@@ -87,4 +131,4 @@ SERVER_IP="$(hostname -I | awk '{print $1}')"
 echo
 echo "安装完成。"
 echo "浏览器打开：http://${SERVER_IP}:8000"
-echo "登录后进入“部署向导”，填写域名和邮箱，再点击“开始配置服务器”。"
+echo "Trojan-Go、证书和开机自启均已由本脚本完成。"

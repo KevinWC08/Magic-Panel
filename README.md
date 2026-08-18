@@ -115,13 +115,7 @@ http://你的服务器IP:8000
 
 ## 一键部署 Trojan-Go
 
-1. 打开「部署向导」。
-2. 填写域名，例如 `proxy.example.com`。
-3. 填写证书通知邮箱。
-4. 点击「开始配置服务器」。
-5. 在「配置进度」等待完成。
-
-Panel 会自动检查或安装 Certbot 和 Trojan-Go、申请或复用证书、生成 Trojan-Go 配置、备份旧配置，并启动服务。
+安装脚本会交互式询问域名和证书通知邮箱，并自动完成 Certbot、Trojan-Go、证书、配置、API 与开机自启。首次生成的 Trojan 密码会在终端显示，请立即保存。
 
 成功后，也可以通过 `https://你的域名/` 访问 Panel。
 
@@ -136,8 +130,7 @@ Panel 会自动检查或安装 Certbot 和 Trojan-Go、申请或复用证书、�
 - 看状态：Dashboard 每两秒更新在线 IP、带宽、流量和日志。
 - 改结算周期：点击「编辑计费周期」。
 - 管理用户：添加、停用、限速或删除。
-- 换域名、修复配置：进入「日常管理」→「重新配置服务器」。
-- 看部署结果：进入「配置进度」。
+- 换域名或重新部署：重新运行安装脚本。
 
 ## 更新代码
 
@@ -187,7 +180,7 @@ ss -lntp | grep -E ':443|:8000|:10000'
 journalctl -u magic-panel-trojan -n 100 --no-pager
 ```
 
-然后回到 Panel 运行一次「重新配置服务器」。配置备份位于 `/var/lib/trojan-panel/trojan-go-backups/`。
+检查 `/etc/trojan-go/config.json` 与证书路径；首次部署可重新运行安装脚本。
 
 ## 不要提交到 Git
 
@@ -196,8 +189,8 @@ journalctl -u magic-panel-trojan -n 100 --no-pager
 ## 目录结构
 
 - `app/`：Panel 后端和流量统计。
-- `static/`：Dashboard、用户页、部署页。
-- `agent/`：一键部署执行器。
+- `static/`：Dashboard 与用户页。
+- `agent/`：日志与服务器重启的受管执行器。
 - `systemd/`：服务模板。
 - `.env.example`：运行配置示例。
 
