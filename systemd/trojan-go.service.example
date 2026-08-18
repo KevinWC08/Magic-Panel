@@ -1,0 +1,16 @@
+[Unit]
+Description=Trojan-Go proxy server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/root/trojan-go
+ExecStart=/root/trojan-go/trojan-go -config /root/trojan-go/config.json
+Restart=on-failure
+RestartSec=2
+LimitNOFILE=131072
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,37 @@
+# Runtime secrets and instance data
+.env
+*.env
+!*.env.example
+ssh-askpass.cmd
+data/
+var/
+runtime/
+logs/
+*.log
+*.db
+*.sqlite*
+users.json
+deployment.json
+deployment-jobs.json
+trojan-go-tls.json
+config.json
+*.pem
+*.key
+*.crt
+*.csr
+
+# Downloads and backups
+backups/
+downloads/
+*.zip
+trojan-go
+*.backup*
+*.bak
+__pycache__/
+*.py[cod]
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

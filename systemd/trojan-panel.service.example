@@ -1,0 +1,24 @@
+[Unit]
+Description=Trojan-Go Insight web panel
+After=network-online.target trojan-go.service
+Wants=network-online.target trojan-go.service
+
+[Service]
+Type=simple
+User=trojan-panel
+Group=trojan-panel
+WorkingDirectory=/opt/trojan-panel
+StateDirectory=trojan-panel
+StateDirectoryMode=0700
+EnvironmentFile=/etc/trojan-panel/panel.env
+ExecStart=/usr/bin/python3 /opt/trojan-panel/app.py
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

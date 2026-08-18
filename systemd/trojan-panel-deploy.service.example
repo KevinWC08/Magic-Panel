@@ -1,0 +1,13 @@
+[Unit]
+Description=Trojan-Go deployment helper
+After=network-online.target
+
+[Service]
+Type=simple
+User=root
+ExecStart=/usr/bin/python3 /usr/local/libexec/trojan-panel/deploy-agent.py
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
