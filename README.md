@@ -27,7 +27,15 @@ apt-get install -y python3 git
 
 ## 一次安装
 
-以下命令在服务器以 root 执行；将 `YOUR_REPOSITORY_URL` 换成你的仓库地址。
+最简单的方式是在服务器以 root 执行：
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/KevinWC08/Magic-Panel/main/install.sh)
+```
+
+脚本会询问 Panel 用户名和密码，并完成所有首次命令行安装。之后直接用浏览器访问 `http://服务器IP:8000`。
+
+如果你希望手动检查每一步，也可以按下面的命令执行；将 `YOUR_REPOSITORY_URL` 换成你的仓库地址。
 
 ### 1. 下载代码
 
@@ -97,13 +105,13 @@ curl http://127.0.0.1:8000/healthz
 
 ## 第一次打开 Panel
 
-Trojan-Go 尚未部署时，Panel 只监听本机。请在自己的电脑上建立 SSH 隧道：
+安装脚本会把 Panel 直接暴露到公网 8000 端口。浏览器打开：
 
-```bash
-ssh -L 8000:127.0.0.1:8000 root@你的服务器IP
+```text
+http://你的服务器IP:8000
 ```
 
-保持该命令运行，浏览器打开 `http://localhost:8000`，再用刚才设置的用户名和密码登录。
+再用刚才设置的用户名和密码登录。请同时在云安全组和防火墙中放行 8000 端口。
 
 ## 一键部署 Trojan-Go
 
@@ -115,7 +123,7 @@ ssh -L 8000:127.0.0.1:8000 root@你的服务器IP
 
 Panel 会自动检查或安装 Certbot 和 Trojan-Go、申请或复用证书、生成 Trojan-Go 配置、备份旧配置，并启动服务。
 
-成功后，通过 `https://你的域名/` 访问 Panel，不再需要 SSH 隧道。
+成功后，也可以通过 `https://你的域名/` 访问 Panel。
 
 ## 创建第一个 Trojan 用户
 
@@ -167,7 +175,7 @@ systemctl status trojan-panel trojan-go
 ss -lntp | grep -E ':443|:8000|:10000'
 ```
 
-部署前使用 SSH 隧道访问 `http://localhost:8000`；部署成功后使用 `https://你的域名/`。
+部署前使用 `http://你的服务器IP:8000`；部署成功后也可以使用 `https://你的域名/`。
 
 ### 证书申请失败
 

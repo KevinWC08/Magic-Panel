@@ -29,6 +29,7 @@ from stats_store import StatsStore
 
 HOST = os.environ.get("PANEL_HOST", "0.0.0.0")
 PORT = int(os.environ.get("PANEL_PORT", "8000"))
+COOKIE_SECURE = os.environ.get("PANEL_COOKIE_SECURE", os.environ.get("PANEL_TLS", "1")).strip().lower() not in {"0", "false", "no"}
 PANEL_USER = os.environ.get("PANEL_USER", "admin")
 PANEL_PASSWORD = os.environ["PANEL_PASSWORD"]
 SESSION_SECRET = bytes.fromhex(os.environ["SESSION_SECRET"])
@@ -935,7 +936,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         path = urlparse(self.path).path
         if path == "/logout":
-            self._redirect("/login", "panel_session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict")
+            secure = "; Secure" if COOKIE_SECURE else ""
+            self._redirect("/login", f"panel_session=; Path=/; Max-Age=0{secure}; HttpOnly; SameSite=Strict")
             return
         if path == "/api/deployment/preflight":
             session = self._session_value()
@@ -1068,7 +1070,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         with LOGIN_LOCK:
             LOGIN_ATTEMPTS.pop(self.client_address[0], None)
-        cookie = f"panel_session={new_session()}; Path=/; Max-Age={SESSION_TTL}; Secure; HttpOnly; SameSite=Strict"
+        secure = "; Secure" if COOKIE_SECURE else ""
+        cookie = f"panel_session={new_session()}; Path=/; Max-Age={SESSION_TTL}{secure}; HttpOnly; SameSite=Strict"
         self._redirect("/", cookie)
 
 
