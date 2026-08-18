@@ -54,22 +54,25 @@ fi
 id trojan-panel >/dev/null 2>&1 || useradd --system --home "${INSTALL_DIR}" --shell /usr/sbin/nologin trojan-panel
 install -d -m 0750 "${CONFIG_DIR}"
 install -d -o trojan-panel -g trojan-panel -m 0700 "${STATE_DIR}"
-install -d -m 0750 "${LIBEXEC_DIR}"
+install -d -o root -g root -m 0750 "${LIBEXEC_DIR}"
 
 install -m 0644 "${INSTALL_DIR}/app/app.py" "${INSTALL_DIR}/app.py"
 install -m 0644 "${INSTALL_DIR}/app/stats_store.py" "${INSTALL_DIR}/stats_store.py"
 install -m 0700 "${INSTALL_DIR}/agent/deploy-agent.py" "${LIBEXEC_DIR}/deploy-agent.py"
+install -d -m 0755 /etc/letsencrypt/renewal-hooks/deploy
+printf '#!/bin/sh\nsystemctl restart magic-panel-trojan\n' > /etc/letsencrypt/renewal-hooks/deploy/50-magic-panel-trojan-restart
+chmod 0755 /etc/letsencrypt/renewal-hooks/deploy/50-magic-panel-trojan-restart
 
 SESSION_SECRET="$(openssl rand -hex 32)"
 umask 077
-printf 'PANEL_USER=%s\nPANEL_PASSWORD=%s\nSESSION_SECRET=%s\nPANEL_HOST=0.0.0.0\nPANEL_PORT=8000\nPANEL_TLS=0\nPANEL_COOKIE_SECURE=0\nPANEL_TIMEZONE=Asia/Shanghai\nSTATIC_DIR=%s/static\nTROJAN_LOG=/var/log/trojan-go/trojan-go.log\nTROJAN_API=127.0.0.1:10000\nTROJAN_USERS=%s/users.json\nSTATS_DB=%s/stats.db\nDEPLOYMENT_CONFIG=%s/deployment.json\nDEPLOYMENT_JOBS=%s/deployment-jobs.json\nDEPLOY_SOCKET=/run/trojan-panel-deploy.sock\n' "${PANEL_USER}" "${PANEL_PASSWORD}" "${SESSION_SECRET}" "${INSTALL_DIR}" "${STATE_DIR}" "${STATE_DIR}" "${STATE_DIR}" "${STATE_DIR}" > "${CONFIG_DIR}/panel.env"
+printf 'PANEL_USER=%s\nPANEL_PASSWORD=%s\nSESSION_SECRET=%s\nPANEL_HOST=0.0.0.0\nPANEL_PORT=8000\nPANEL_TLS=0\nPANEL_COOKIE_SECURE=0\nPANEL_TIMEZONE=Asia/Shanghai\nSTATIC_DIR=%s/static\nTROJAN_CLI=/usr/local/bin/trojan-go\nTROJAN_SERVICE=magic-panel-trojan\nTROJAN_API=127.0.0.1:10000\nTROJAN_USERS=%s/users.json\nSTATS_DB=%s/stats.db\nDEPLOYMENT_CONFIG=%s/deployment.json\nDEPLOYMENT_JOBS=%s/deployment-jobs.json\nDEPLOY_SOCKET=/run/trojan-panel-deploy.sock\n' "${PANEL_USER}" "${PANEL_PASSWORD}" "${SESSION_SECRET}" "${INSTALL_DIR}" "${STATE_DIR}" "${STATE_DIR}" "${STATE_DIR}" "${STATE_DIR}" > "${CONFIG_DIR}/panel.env"
 chown root:trojan-panel "${CONFIG_DIR}/panel.env"
 chmod 0640 "${CONFIG_DIR}/panel.env"
 unset PANEL_PASSWORD SESSION_SECRET
 
 install -m 0644 "${INSTALL_DIR}/systemd/trojan-panel.service.example" /etc/systemd/system/trojan-panel.service
 install -m 0644 "${INSTALL_DIR}/systemd/trojan-panel-deploy.service.example" /etc/systemd/system/trojan-panel-deploy.service
-install -m 0644 "${INSTALL_DIR}/systemd/trojan-go.service.example" /etc/systemd/system/trojan-go.service
+install -m 0644 "${INSTALL_DIR}/systemd/trojan-go.service.example" /etc/systemd/system/magic-panel-trojan.service
 
 systemctl daemon-reload
 systemctl enable --now trojan-panel-deploy trojan-panel

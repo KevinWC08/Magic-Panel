@@ -1,7 +1,7 @@
 [Unit]
 Description=Trojan-Go Insight web panel
-After=network-online.target trojan-go.service
-Wants=network-online.target trojan-go.service
+After=network-online.target magic-panel-trojan.service
+Wants=network-online.target
 
 [Service]
 Type=simple

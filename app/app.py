@@ -35,14 +35,13 @@ PANEL_PASSWORD = os.environ["PANEL_PASSWORD"]
 SESSION_SECRET = bytes.fromhex(os.environ["SESSION_SECRET"])
 SESSION_TTL = 12 * 60 * 60
 STATIC_DIR = Path(os.environ.get("STATIC_DIR", "/opt/trojan-panel/static"))
-LOG_FILE = Path(os.environ.get("TROJAN_LOG", "/var/log/trojan-go/trojan-go.log"))
 CLI = os.environ.get("TROJAN_CLI", "/usr/local/libexec/trojan-panel/trojan-go")
 API_ADDR = os.environ.get("TROJAN_API", "127.0.0.1:10000")
+TROJAN_SERVICE = os.environ.get("TROJAN_SERVICE", "magic-panel-trojan")
 USERS_FILE = Path(os.environ.get("TROJAN_USERS", "/var/lib/trojan-panel/users.json"))
-REBOOT_SOCKET = os.environ.get("REBOOT_SOCKET", "/run/trojan-panel-reboot.sock")
 STATS_DB = Path(os.environ.get("STATS_DB", "/var/lib/trojan-panel/stats.db"))
 MANAGE_LOCK = threading.RLock()
-MANAGED_SERVICES = ("trojan-go", "trojan-panel")
+MANAGED_SERVICES = (TROJAN_SERVICE, "trojan-panel")
 DEPLOYMENT_JOBS = Path(os.environ.get("DEPLOYMENT_JOBS", "/var/lib/trojan-panel/deployment-jobs.json"))
 DEPLOY_SOCKET = "/run/trojan-panel-deploy.sock"
 def agent(payload):
@@ -92,7 +91,7 @@ def deployment_preflight() -> dict:
     cert = Path(f"/etc/letsencrypt/live/{domain}/fullchain.pem")
     key = Path(f"/etc/letsencrypt/live/{domain}/privkey.pem")
     try:
-        tls = json.loads(Path("/var/lib/trojan-panel/trojan-go-tls.json").read_text("utf-8"))
+        tls = agent({"action": "status"}).get("tls", {})
     except (OSError, ValueError, TypeError):
         tls = {}
     cert_available = bool(tls.get("cert_exists")) and bool(tls.get("key_exists"))
@@ -198,16 +197,6 @@ def valid_session(value: str | None) -> bool:
 
 def csrf_token(session: str) -> str:
     return hmac.new(SESSION_SECRET, f"csrf:{session}".encode(), hashlib.sha256).hexdigest()
-
-
-def request_server_reboot() -> None:
-    try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-            client.settimeout(2)
-            client.connect(REBOOT_SOCKET)
-            client.sendall(b"reboot\n")
-    except OSError as exc:
-        print(f"Unable to request server reboot: {exc}", flush=True)
 
 
 def tail_lines(path: Path, limit: int) -> list[str]:
@@ -339,7 +328,7 @@ def reconciliation_worker() -> None:
     while True:
         try:
             result = subprocess.run(
-                ["systemctl", "show", "trojan-go", "--property=MainPID", "--value"],
+                ["systemctl", "show", TROJAN_SERVICE, "--property=MainPID", "--value"],
                 text=True,
                 capture_output=True,
                 timeout=2,
@@ -554,7 +543,7 @@ class StatsCollector:
 
     def _process(self) -> dict:
         result = subprocess.run(
-            ["systemctl", "show", "trojan-go", "--property=MainPID", "--value"],
+            ["systemctl", "show", TROJAN_SERVICE, "--property=MainPID", "--value"],
             text=True,
             capture_output=True,
             timeout=2,
@@ -731,13 +720,13 @@ MANAGE_HTML = """<!doctype html>
 <section class="metric-grid" id="service-cards"></section>
 <section class="panel"><div class="panel-title"><div><div class="section-label">GLOBAL CONFIGURATION</div><h3>全局部署配置</h3></div></div><form id="deployment-form" class="ui form"><div class="two fields"><div class="field"><label>统一域名</label><input id="deployment-domain" required placeholder="proxy.example.com"></div><div class="field"><label>Certbot 邮箱</label><input id="deployment-email" type="email" required placeholder="admin@example.com"></div></div><button class="ui primary button" type="submit">保存全局配置</button></form></section>
 <section class="content-grid"><article class="panel"><div class="panel-title"><div><div class="section-label">DEPLOYMENT</div><h3>当前部署</h3></div><button id="refresh-status" class="ui mini basic button">刷新状态</button></div><div id="deployment-info" class="service-list"><div><span>读取中</span><strong>--</strong></div></div></article>
-<article class="panel"><div class="panel-title"><div><div class="section-label">ACTIONS</div><h3>管理操作</h3></div></div><div class="service-list"><div><span>Trojan-Go</span><button class="ui small button service-action" disabled data-service="trojan-go" data-action="restart">应用配置（需确认）</button></div><div><span>Panel</span><button class="ui small button service-action" disabled data-service="trojan-panel" data-action="restart">重启面板（需确认）</button></div><div><span>服务器</span><button id="reboot-from-manage" class="ui small red button" disabled>重启服务器（需确认）</button></div></div><p class="hint">重启服务会短暂中断对应连接；服务器重启会中断所有连接。</p></article></section>
+<article class="panel"><div class="panel-title"><div><div class="section-label">ACTIONS</div><h3>管理操作</h3></div></div><div class="service-list"><div><span>Trojan-Go</span><button class="ui small button service-action" disabled data-service="magic-panel-trojan" data-action="restart">应用配置（需确认）</button></div><div><span>Panel</span><button class="ui small button service-action" disabled data-service="trojan-panel" data-action="restart">重启面板（需确认）</button></div><div><span>服务器</span><button id="reboot-from-manage" class="ui small red button" disabled>重启服务器（需确认）</button></div></div><p class="hint">重启服务会短暂中断对应连接；服务器重启会中断所有连接。</p></article></section>
 <section class="panel logs-panel"><div class="panel-title"><div><div class="section-label">AUDIT</div><h3>最近操作说明</h3></div></div><div class="hint">“应用配置（需确认）”会重新加载 Trojan-Go 服务；配置文件由当前部署自动读取。</div></section></main>
 <script>
 const $=id=>document.getElementById(id), csrf=()=>window.__csrf||"";
 function esc(v){const m={"&":"&amp;","<":"&lt;",">":"&gt;"};return String(v).replace(/[&<>]/g,c=>m[c]);}
 function show(msg,bad=false){const el=$("manage-message");el.textContent=msg;el.className="ui message "+(bad?"negative":"positive");}
-async function load(){try{const r=await fetch("/api/manage/status",{cache:"no-store"});const d=await r.json();if(!r.ok)throw Error(d.error||"无法读取状态");$("checked-at").textContent=new Date().toLocaleTimeString();$("service-cards").innerHTML=d.services.map(x=>'<article class="metric-card '+(x.active==="active"?"accent":"")+'"><div class="metric-name">'+esc(x.name==="trojan-go"?"Trojan-Go":"Panel")+'</div><div class="metric-value">'+esc(x.active)+'</div><div class="metric-foot">开机自启 <b>'+esc(x.enabled)+'</b></div></article>').join("");$("deployment-info").innerHTML=Object.entries(d.deployment).map(([k,v])=>'<div><span>'+esc(k)+'</span><strong>'+esc(v)+'</strong></div>').join("");window.__csrf=d.csrf||window.__csrf||"";$("deployment-domain").value=d.global_config.domain||"";$("deployment-email").value=d.global_config.certbot_email||"";}catch(e){show(e.message,true);}}
+async function load(){try{const r=await fetch("/api/manage/status",{cache:"no-store"});const d=await r.json();if(!r.ok)throw Error(d.error||"无法读取状态");$("checked-at").textContent=new Date().toLocaleTimeString();$("service-cards").innerHTML=d.services.map(x=>'<article class="metric-card '+(x.active==="active"?"accent":"")+'"><div class="metric-name">'+esc(x.name==="magic-panel-trojan"?"Trojan-Go":"Panel")+'</div><div class="metric-value">'+esc(x.active)+'</div><div class="metric-foot">开机自启 <b>'+esc(x.enabled)+'</b></div></article>').join("");$("deployment-info").innerHTML=Object.entries(d.deployment).map(([k,v])=>'<div><span>'+esc(k)+'</span><strong>'+esc(v)+'</strong></div>').join("");window.__csrf=d.csrf||window.__csrf||"";$("deployment-domain").value=d.global_config.domain||"";$("deployment-email").value=d.global_config.certbot_email||"";}catch(e){show(e.message,true);}}
 async function action(service,action){try{const r=await fetch("/api/manage/service",{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf()},body:JSON.stringify({service,action})});const d=await r.json();if(!r.ok)throw Error(d.error||"操作失败");show("操作已发送，正在重新检查状态…");setTimeout(load,1200);}catch(e){show(e.message,true);}}
 document.querySelectorAll(".service-action").forEach(b=>b.addEventListener("click",()=>action(b.dataset.service,b.dataset.action)));
 $("deployment-form").addEventListener("submit",async e=>{e.preventDefault();try{const r=await fetch("/api/manage/deployment",{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf()},body:JSON.stringify({domain:$("deployment-domain").value,certbot_email:$("deployment-email").value})});const d=await r.json();if(!r.ok)throw Error(d.error||"保存失败");show("全局部署配置已保存");await load();}catch(e){show(e.message,true);}});$("refresh-status").addEventListener("click",load);$("reboot-from-manage").addEventListener("click",async()=>{if(!confirm("确定重启服务器（需确认）吗？"))return;try{const r=await fetch("/api/manage/server/reboot",{method:"POST",headers:{"X-CSRF-Token":csrf()}});const d=await r.json();if(!r.ok)throw Error(d.error||"重启失败");show("服务器重启命令已发送");}catch(e){show(e.message,true);}});
@@ -926,7 +915,11 @@ class Handler(BaseHTTPRequestHandler):
                 limit = min(300, max(20, int(params.get("limit", ["160"])[0])))
             except ValueError:
                 limit = 160
-            self._json({"timestamp": int(time.time()), "lines": tail_lines(LOG_FILE, limit)})
+            try:
+                result = agent({"action": "logs", "limit": limit})
+                self._json({"timestamp": int(time.time()), "lines": result.get("lines", [])})
+            except Exception as exc:
+                self._json({"error": str(exc)}, HTTPStatus.SERVICE_UNAVAILABLE)
             return
         if path == "/healthz":
             self._json({"ok": True})
@@ -975,6 +968,13 @@ class Handler(BaseHTTPRequestHandler):
             try: self._json(agent({"action":"deploy"}),HTTPStatus.ACCEPTED)
             except Exception as exc: self._json({"error":str(exc)},HTTPStatus.SERVICE_UNAVAILABLE)
             return
+        if path == "/api/deployment/restart":
+            session=self._session_value()
+            if not session: self._json({"error":"authentication required"},HTTPStatus.UNAUTHORIZED); return
+            if not hmac.compare_digest(self.headers.get("X-CSRF-Token",""),csrf_token(session)): self._json({"error":"invalid CSRF token"},HTTPStatus.FORBIDDEN); return
+            try: self._json(agent({"action":"restart"}))
+            except Exception as exc: self._json({"error":str(exc)},HTTPStatus.SERVICE_UNAVAILABLE)
+            return
         if path == "/api/manage/server/reboot":
             session = self._session_value()
             if not session:
@@ -984,11 +984,10 @@ class Handler(BaseHTTPRequestHandler):
             if not hmac.compare_digest(supplied_csrf, csrf_token(session)):
                 self._json({"error": "invalid CSRF token"}, HTTPStatus.FORBIDDEN)
                 return
-            if not Path(REBOOT_SOCKET).exists():
-                self._json({"error": "服务器重启通道不可用"}, HTTPStatus.SERVICE_UNAVAILABLE)
-                return
-            self._json({"ok": True, "message": "服务器即将重启"}, HTTPStatus.ACCEPTED)
-            threading.Timer(0.8, request_server_reboot).start()
+            try:
+                self._json(agent({"action": "reboot"}), HTTPStatus.ACCEPTED)
+            except Exception as exc:
+                self._json({"error": str(exc)}, HTTPStatus.SERVICE_UNAVAILABLE)
             return
         if path == "/api/alerts/dismiss":
             session = self._session_value()

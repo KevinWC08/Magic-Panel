@@ -89,7 +89,7 @@ cp -r static /opt/trojan-panel/
 install -m 0700 agent/deploy-agent.py /usr/local/libexec/trojan-panel/deploy-agent.py
 install -m 0644 systemd/trojan-panel.service.example /etc/systemd/system/trojan-panel.service
 install -m 0644 systemd/trojan-panel-deploy.service.example /etc/systemd/system/trojan-panel-deploy.service
-install -m 0644 systemd/trojan-go.service.example /etc/systemd/system/trojan-go.service
+install -m 0644 systemd/trojan-go.service.example /etc/systemd/system/magic-panel-trojan.service
 systemctl daemon-reload
 systemctl enable --now trojan-panel-deploy trojan-panel
 ```
@@ -154,7 +154,7 @@ systemctl restart trojan-panel-deploy trojan-panel
 
 - `/etc/trojan-panel/panel.env`
 - `/var/lib/trojan-panel/`
-- `/root/trojan-go/config.json`
+- `/etc/trojan-go/config.json`
 - `/etc/letsencrypt/`
 
 ## 证书续期
@@ -163,7 +163,7 @@ systemctl restart trojan-panel-deploy trojan-panel
 
 ```bash
 certbot renew
-systemctl restart trojan-go
+# 续期成功后会由安装脚本创建的 deploy hook 自动重启 magic-panel-trojan。
 ```
 
 ## 常见问题
@@ -171,7 +171,7 @@ systemctl restart trojan-go
 ### Panel 页面打不开
 
 ```bash
-systemctl status trojan-panel trojan-go
+systemctl status trojan-panel magic-panel-trojan
 ss -lntp | grep -E ':443|:8000|:10000'
 ```
 
@@ -184,10 +184,10 @@ ss -lntp | grep -E ':443|:8000|:10000'
 ### Trojan-Go 启动失败
 
 ```bash
-journalctl -u trojan-go -n 100 --no-pager
+journalctl -u magic-panel-trojan -n 100 --no-pager
 ```
 
-然后回到 Panel 运行一次「重新配置服务器」。旧配置在 `/root/trojan-go/backups/`。
+然后回到 Panel 运行一次「重新配置服务器」。配置备份位于 `/var/lib/trojan-panel/trojan-go-backups/`。
 
 ## 不要提交到 Git
 
