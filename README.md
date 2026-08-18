@@ -1,6 +1,6 @@
 # Magic Panel
 
-一个面向个人服务器的 Trojan-Go 管理面板：先打开 Panel，填入域名和邮箱，然后由 Panel 完成 Trojan-Go、Certbot、证书与服务配置。部署完成后，同一个页面还可以管理用户、限速、在线 IP 和流量。
+一个面向个人服务器的 Trojan-Go 管理面板：交互式安装脚本完成 Trojan-Go、Certbot、证书与服务配置；部署完成后，Panel 用于管理用户、限速、在线 IP、流量和日志。
 
 > 适合个人自用服务器。请确认你的服务器、域名和网络环境符合当地法律与服务商规则。
 
@@ -8,8 +8,8 @@
 
 - 中文 Dashboard：在线 IP、实时带宽、周期流量、服务状态和日志。
 - Trojan 用户管理：密码、IP 数限制与上传/下载限速。
-- 一键部署：自动准备 Trojan-Go、Certbot、TLS 证书和 systemd 服务。
-- 部署进度、域名证书和日常重新配置入口。
+- 交互式安装：自动准备 Trojan-Go、Certbot、TLS 证书和 systemd 服务。
+- 日常运维：查看状态、日志、流量并管理用户。
 - 本周期流量统计；默认自然月，可在 Dashboard 修改结算日。
 
 ## 开始前
@@ -35,73 +35,23 @@ bash <(curl -fsSL https://raw.githubusercontent.com/KevinWC08/Magic-Panel/main/i
 
 脚本会询问 Panel 用户名和密码，并完成所有首次命令行安装。之后直接用浏览器访问 `http://服务器IP:8000`。
 
-如果你希望手动检查每一步，也可以按下面的命令执行；将 `YOUR_REPOSITORY_URL` 换成你的仓库地址。
+首次安装只维护这一条脚本路径；它会在同一次执行中创建 `/var/lib/trojan-go`、写入配置并启用 `magic-panel-trojan`，不会出现只启动 Panel、漏掉 Trojan-Go 的半安装状态。
 
-### 1. 下载代码
+如需检查脚本实际安装的文件，可阅读 `install.sh`；不要把下面的更新命令当作首次安装流程。
+
+## 手动更新 Panel（已完成一次安装后）
 
 ```bash
-git clone YOUR_REPOSITORY_URL /opt/trojan-panel
 cd /opt/trojan-panel
-```
-
-### 2. 创建运行账户与目录
-
-```bash
-useradd --system --home /opt/trojan-panel --shell /usr/sbin/nologin trojan-panel || true
-install -d -m 0750 /etc/trojan-panel
-install -d -o trojan-panel -g trojan-panel -m 0700 /var/lib/trojan-panel
-install -d -m 0750 /usr/local/libexec/trojan-panel
-```
-
-### 3. 设置 Panel 登录信息
-
-```bash
-cp .env.example /etc/trojan-panel/panel.env
-nano /etc/trojan-panel/panel.env
-```
-
-至少修改：
-
-```ini
-PANEL_USER=admin
-PANEL_PASSWORD=换成自己的强密码
-SESSION_SECRET=替换为随机值
-```
-
-生成随机 `SESSION_SECRET`：
-
-```bash
-openssl rand -hex 32
-```
-
-保护配置：
-
-```bash
-chown root:trojan-panel /etc/trojan-panel/panel.env
-chmod 0640 /etc/trojan-panel/panel.env
-```
-
-### 4. 安装程序与服务
-
-```bash
+git pull
 cp app/app.py app/stats_store.py /opt/trojan-panel/
 cp -r static /opt/trojan-panel/
 install -m 0700 agent/deploy-agent.py /usr/local/libexec/trojan-panel/deploy-agent.py
-install -m 0644 systemd/trojan-panel.service.example /etc/systemd/system/trojan-panel.service
-install -m 0644 systemd/trojan-panel-deploy.service.example /etc/systemd/system/trojan-panel-deploy.service
-install -m 0644 systemd/trojan-go.service.example /etc/systemd/system/magic-panel-trojan.service
-systemctl daemon-reload
-systemctl enable --now trojan-panel-deploy trojan-panel
+systemctl restart trojan-panel-deploy trojan-panel
+systemctl is-active --quiet magic-panel-trojan || systemctl start magic-panel-trojan
 ```
 
-验证：
-
-```bash
-systemctl status trojan-panel trojan-panel-deploy
-curl http://127.0.0.1:8000/healthz
-```
-
-返回 `{"ok": true}` 即表示 Panel 已启动。
+`magic-panel-trojan` 已由首次安装设置为开机自启；上面的最后一行仅在它意外停止时恢复服务，不会改写 Trojan 配置。
 
 ## 第一次打开 Panel
 
@@ -131,24 +81,6 @@ http://你的服务器IP:8000
 - 改结算周期：点击「编辑计费周期」。
 - 管理用户：添加、停用、限速或删除。
 - 换域名或重新部署：重新运行安装脚本。
-
-## 更新代码
-
-```bash
-cd /opt/trojan-panel
-git pull
-cp app/app.py app/stats_store.py /opt/trojan-panel/
-cp -r static /opt/trojan-panel/
-install -m 0700 agent/deploy-agent.py /usr/local/libexec/trojan-panel/deploy-agent.py
-systemctl restart trojan-panel-deploy trojan-panel
-```
-
-不要覆盖这些运行时数据：
-
-- `/etc/trojan-panel/panel.env`
-- `/var/lib/trojan-panel/`
-- `/etc/trojan-go/config.json`
-- `/etc/letsencrypt/`
 
 ## 证书续期
 

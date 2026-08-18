@@ -77,7 +77,7 @@ chmod 0755 /etc/letsencrypt/renewal-hooks/deploy/50-magic-panel-trojan-restart
 
 SESSION_SECRET="$(openssl rand -hex 32)"
 umask 077
-printf 'PANEL_USER=%s\nPANEL_PASSWORD=%s\nSESSION_SECRET=%s\nPANEL_HOST=0.0.0.0\nPANEL_PORT=8000\nPANEL_TLS=0\nPANEL_COOKIE_SECURE=0\nPANEL_TIMEZONE=Asia/Shanghai\nSTATIC_DIR=%s/static\nTROJAN_CLI=/usr/local/bin/trojan-go\nTROJAN_SERVICE=magic-panel-trojan\nTROJAN_API=127.0.0.1:10000\nTROJAN_USERS=%s/users.json\nSTATS_DB=%s/stats.db\nDEPLOYMENT_CONFIG=%s/deployment.json\nDEPLOYMENT_JOBS=%s/deployment-jobs.json\nDEPLOY_SOCKET=/run/trojan-panel-deploy.sock\n' "${PANEL_USER}" "${PANEL_PASSWORD}" "${SESSION_SECRET}" "${INSTALL_DIR}" "${STATE_DIR}" "${STATE_DIR}" "${STATE_DIR}" "${STATE_DIR}" > "${CONFIG_DIR}/panel.env"
+printf 'PANEL_USER=%s\nPANEL_PASSWORD=%s\nSESSION_SECRET=%s\nPANEL_HOST=0.0.0.0\nPANEL_PORT=8000\nPANEL_TLS=0\nPANEL_COOKIE_SECURE=0\nPANEL_TIMEZONE=Asia/Shanghai\nSTATIC_DIR=%s/static\nTROJAN_CLI=/usr/local/bin/trojan-go\nTROJAN_SERVICE=magic-panel-trojan\nTROJAN_API=127.0.0.1:10000\nTROJAN_USERS=%s/users.json\nSTATS_DB=%s/stats.db\nDEPLOY_SOCKET=/run/trojan-panel-deploy.sock\n' "${PANEL_USER}" "${PANEL_PASSWORD}" "${SESSION_SECRET}" "${INSTALL_DIR}" "${STATE_DIR}" "${STATE_DIR}" > "${CONFIG_DIR}/panel.env"
 chown root:trojan-panel "${CONFIG_DIR}/panel.env"
 chmod 0640 "${CONFIG_DIR}/panel.env"
 unset PANEL_PASSWORD SESSION_SECRET

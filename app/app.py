@@ -4,15 +4,12 @@
 from __future__ import annotations
 
 import base64
-import copy
 import hashlib
 import hmac
 import json
 import mimetypes
 import os
 import secrets
-import re
-import shutil
 import socket
 import ssl
 import subprocess
@@ -41,130 +38,12 @@ TROJAN_SERVICE = os.environ.get("TROJAN_SERVICE", "magic-panel-trojan")
 USERS_FILE = Path(os.environ.get("TROJAN_USERS", "/var/lib/trojan-panel/users.json"))
 STATS_DB = Path(os.environ.get("STATS_DB", "/var/lib/trojan-panel/stats.db"))
 MANAGE_LOCK = threading.RLock()
-MANAGED_SERVICES = (TROJAN_SERVICE, "trojan-panel")
-DEPLOYMENT_JOBS = Path(os.environ.get("DEPLOYMENT_JOBS", "/var/lib/trojan-panel/deployment-jobs.json"))
 DEPLOY_SOCKET = "/run/trojan-panel-deploy.sock"
+
+
 def agent(payload):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as c:
         c.settimeout(4); c.connect(DEPLOY_SOCKET); c.sendall(json.dumps(payload).encode()); return json.loads(c.recv(65536).decode())
-
-
-def deployment_jobs() -> list[dict]:
-    try:
-        data = json.loads(DEPLOYMENT_JOBS.read_text("utf-8"))
-        return data if isinstance(data, list) else []
-    except (OSError, ValueError):
-        return []
-
-def record_deployment_job(kind: str, status: str, details: list[dict]) -> dict:
-    job = {"id": secrets.token_hex(8), "kind": kind, "status": status, "created_at": int(time.time()), "details": details}
-    jobs = deployment_jobs()
-    jobs.insert(0, job)
-    DEPLOYMENT_JOBS.parent.mkdir(parents=True, exist_ok=True)
-    temp = DEPLOYMENT_JOBS.with_suffix(".tmp")
-    temp.write_text(json.dumps(jobs[:50], ensure_ascii=False, indent=2), encoding="utf-8")
-    temp.replace(DEPLOYMENT_JOBS)
-    return job
-
-def _check(name: str, ok: bool, message: str, hint: str = "") -> dict:
-    return {"name": name, "ok": ok, "message": message, "hint": hint}
-
-def deployment_preflight() -> dict:
-    config = load_deployment_config()
-    checks: list[dict] = []
-    domain = config.get("domain", "")
-    try:
-        addresses = sorted({item[4][0] for item in socket.getaddrinfo(domain, None)})
-        checks.append(_check("域名解析", bool(addresses), ", ".join(addresses) or "未解析", "域名 A/AAAA 记录应指向本机公网地址"))
-    except OSError as exc:
-        checks.append(_check("域名解析", False, f"无法解析：{exc}", "先完成 DNS 解析再申请证书"))
-    certbot = shutil.which("certbot")
-    checks.append(_check("Certbot", bool(certbot), certbot or "未安装", "可在安装组件步骤安装"))
-    binary = Path(CLI)
-    checks.append(_check("Trojan-Go", binary.exists() and os.access(binary, os.X_OK), str(binary) if binary.exists() else "未安装", "可在安装组件步骤下载官方发行版"))
-    for service in MANAGED_SERVICES:
-        try:
-            status = managed_service_status(service)
-            checks.append(_check(f"{service} 服务", status["active"] == "active", f'{status["active"]}，开机自启：{status["enabled"]}', "服务应用后会自动复检"))
-        except (OSError, subprocess.SubprocessError):
-            checks.append(_check(f"{service} 服务", False, "无法读取 systemd 状态", "检查 systemd 与服务单元"))
-    cert = Path(f"/etc/letsencrypt/live/{domain}/fullchain.pem")
-    key = Path(f"/etc/letsencrypt/live/{domain}/privkey.pem")
-    try:
-        tls = agent({"action": "status"}).get("tls", {})
-    except (OSError, ValueError, TypeError):
-        tls = {}
-    cert_available = bool(tls.get("cert_exists")) and bool(tls.get("key_exists"))
-    checks.append(_check("TLS 证书", cert_available, "已找到证书文件" if cert_available else "尚未找到证书", "申请证书前必须确保 80 端口可从公网访问"))
-    configured_cert = str(tls.get("cert", ""))
-    configured_key = str(tls.get("key", ""))
-    configured_sni = str(tls.get("sni", ""))
-    tls_ok = cert_available and configured_cert == str(cert) and configured_key == str(key) and configured_sni == domain
-    if tls:
-        message = f"SNI={configured_sni or '未设置'}；证书路径={'一致' if configured_cert == str(cert) else '不一致'}；私钥路径={'一致' if configured_key == str(key) else '不一致'}"
-        checks.append(_check("Trojan-Go TLS 配置", tls_ok, message, "保存全局域名后，应用配置以同步 SNI 和证书路径"))
-    else:
-        checks.append(_check("Trojan-Go TLS 配置", False, "无法读取 TLS 配置状态", "检查 Trojan-Go 配置文件"))
-    try:
-        listener = subprocess.run(["ss", "-lntH"], capture_output=True, text=True, timeout=3).stdout
-        checks.append(_check("HTTPS 443 端口", ":443" in listener, "正在监听" if ":443" in listener else "未监听", "应用 Trojan-Go 配置后应监听 443"))
-    except (OSError, subprocess.SubprocessError):
-        checks.append(_check("HTTPS 443 端口", False, "无法检查监听状态", "检查 ss 工具与系统权限"))
-    return {"config": config, "checks": checks, "passed": all(item["ok"] for item in checks)}
-
-
-DEPLOYMENT_CONFIG = Path(os.environ.get("DEPLOYMENT_CONFIG", "/var/lib/trojan-panel/deployment.json"))
-
-def load_deployment_config() -> dict:
-    try:
-        value = json.loads(DEPLOYMENT_CONFIG.read_text("utf-8"))
-        if isinstance(value, dict):
-            return value
-    except (OSError, ValueError):
-        pass
-    return {"domain": "proxy.example.com", "certbot_email": "admin@example.com"}
-
-def save_deployment_config(payload: dict) -> dict:
-    domain = str(payload.get("domain", "")).strip().lower()
-    email = str(payload.get("certbot_email", "")).strip()
-    if not re.fullmatch(r"(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", domain):
-        raise ValueError("域名格式不正确")
-    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
-        raise ValueError("Certbot 邮箱格式不正确")
-    value = {"domain": domain, "certbot_email": email}
-    DEPLOYMENT_CONFIG.parent.mkdir(parents=True, exist_ok=True)
-    temporary = DEPLOYMENT_CONFIG.with_suffix(".tmp")
-    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    temporary.replace(DEPLOYMENT_CONFIG)
-    return value
-
-
-
-def managed_service_status(name: str) -> dict:
-    if name not in MANAGED_SERVICES:
-        raise ValueError("不支持的服务")
-    active = subprocess.run(["systemctl", "is-active", name], capture_output=True, text=True, timeout=4)
-    enabled = subprocess.run(["systemctl", "is-enabled", name], capture_output=True, text=True, timeout=4)
-    return {"name": name, "active": active.stdout.strip() or "unknown", "enabled": enabled.stdout.strip() or "unknown"}
-
-def managed_status() -> dict:
-    services = []
-    for name in MANAGED_SERVICES:
-        try:
-            services.append(managed_service_status(name))
-        except (OSError, subprocess.SubprocessError):
-            services.append({"name": name, "active": "unknown", "enabled": "unknown"})
-    return {"services": services, "global_config": load_deployment_config(), "deployment": {
-        "panel_dir": str(Path(__file__).resolve().parent),
-        "users_file": str(USERS_FILE),
-        "stats_db": str(STATS_DB),
-        "panel_bind": f"{HOST}:{PORT}",
-        "trojan_api": API_ADDR,
-        "timezone": os.environ.get("PANEL_TIMEZONE", "Asia/Shanghai"),
-    }}
-
-
-
 
 def b64encode(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
@@ -197,24 +76,6 @@ def valid_session(value: str | None) -> bool:
 
 def csrf_token(session: str) -> str:
     return hmac.new(SESSION_SECRET, f"csrf:{session}".encode(), hashlib.sha256).hexdigest()
-
-
-def tail_lines(path: Path, limit: int) -> list[str]:
-    """Read the last N lines without loading the whole log file."""
-    try:
-        with path.open("rb") as handle:
-            handle.seek(0, os.SEEK_END)
-            position = handle.tell()
-            block = 8192
-            data = b""
-            while position > 0 and data.count(b"\n") <= limit:
-                take = min(block, position)
-                position -= take
-                handle.seek(position)
-                data = handle.read(take) + data
-            return [line.decode("utf-8", "replace") for line in data.splitlines()[-limit:]]
-    except OSError as exc:
-        return [f"[面板] 无法读取日志：{exc}"]
 
 
 def password_hash(password: str) -> str:
@@ -711,29 +572,6 @@ INDEX_HTML = """<!doctype html>
 <script src="/static/panel.js" defer></script></body></html>"""
 
 
-MANAGE_HTML = """<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>部署与管理 · Trojan-Go Insight</title><link rel="stylesheet" href="/static/semantic.min.css"><link rel="stylesheet" href="/static/panel.css"></head>
-<body><header class="topbar"><div class="ui container topbar-inner"><div><div class="eyebrow">DEPLOYMENT · OPERATIONS</div><h1>部署与<span>管理</span></h1></div><div class="top-actions"><a href="/" class="ui compact button">← 返回总览</a><form method="post" action="/logout"><button class="ui compact basic inverted button" type="submit">退出</button></form></div></div></header>
-<main class="ui container dashboard"><section class="hero"><div><div class="section-label">运维中心</div><h2>服务与部署状态</h2><p>这里集中查看服务是否在线、是否开机自启，以及应用配置后的安全操作。</p></div><div class="updated">最后检查 <strong id="checked-at">--</strong></div></section>
-<div id="manage-message" class="ui message hidden"></div>
-<section class="metric-grid" id="service-cards"></section>
-<section class="panel"><div class="panel-title"><div><div class="section-label">GLOBAL CONFIGURATION</div><h3>全局部署配置</h3></div></div><form id="deployment-form" class="ui form"><div class="two fields"><div class="field"><label>统一域名</label><input id="deployment-domain" required placeholder="proxy.example.com"></div><div class="field"><label>Certbot 邮箱</label><input id="deployment-email" type="email" required placeholder="admin@example.com"></div></div><button class="ui primary button" type="submit">保存全局配置</button></form></section>
-<section class="content-grid"><article class="panel"><div class="panel-title"><div><div class="section-label">DEPLOYMENT</div><h3>当前部署</h3></div><button id="refresh-status" class="ui mini basic button">刷新状态</button></div><div id="deployment-info" class="service-list"><div><span>读取中</span><strong>--</strong></div></div></article>
-<article class="panel"><div class="panel-title"><div><div class="section-label">ACTIONS</div><h3>管理操作</h3></div></div><div class="service-list"><div><span>Trojan-Go</span><button class="ui small button service-action" disabled data-service="magic-panel-trojan" data-action="restart">应用配置（需确认）</button></div><div><span>Panel</span><button class="ui small button service-action" disabled data-service="trojan-panel" data-action="restart">重启面板（需确认）</button></div><div><span>服务器</span><button id="reboot-from-manage" class="ui small red button" disabled>重启服务器（需确认）</button></div></div><p class="hint">重启服务会短暂中断对应连接；服务器重启会中断所有连接。</p></article></section>
-<section class="panel logs-panel"><div class="panel-title"><div><div class="section-label">AUDIT</div><h3>最近操作说明</h3></div></div><div class="hint">“应用配置（需确认）”会重新加载 Trojan-Go 服务；配置文件由当前部署自动读取。</div></section></main>
-<script>
-const $=id=>document.getElementById(id), csrf=()=>window.__csrf||"";
-function esc(v){const m={"&":"&amp;","<":"&lt;",">":"&gt;"};return String(v).replace(/[&<>]/g,c=>m[c]);}
-function show(msg,bad=false){const el=$("manage-message");el.textContent=msg;el.className="ui message "+(bad?"negative":"positive");}
-async function load(){try{const r=await fetch("/api/manage/status",{cache:"no-store"});const d=await r.json();if(!r.ok)throw Error(d.error||"无法读取状态");$("checked-at").textContent=new Date().toLocaleTimeString();$("service-cards").innerHTML=d.services.map(x=>'<article class="metric-card '+(x.active==="active"?"accent":"")+'"><div class="metric-name">'+esc(x.name==="magic-panel-trojan"?"Trojan-Go":"Panel")+'</div><div class="metric-value">'+esc(x.active)+'</div><div class="metric-foot">开机自启 <b>'+esc(x.enabled)+'</b></div></article>').join("");$("deployment-info").innerHTML=Object.entries(d.deployment).map(([k,v])=>'<div><span>'+esc(k)+'</span><strong>'+esc(v)+'</strong></div>').join("");window.__csrf=d.csrf||window.__csrf||"";$("deployment-domain").value=d.global_config.domain||"";$("deployment-email").value=d.global_config.certbot_email||"";}catch(e){show(e.message,true);}}
-async function action(service,action){try{const r=await fetch("/api/manage/service",{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf()},body:JSON.stringify({service,action})});const d=await r.json();if(!r.ok)throw Error(d.error||"操作失败");show("操作已发送，正在重新检查状态…");setTimeout(load,1200);}catch(e){show(e.message,true);}}
-document.querySelectorAll(".service-action").forEach(b=>b.addEventListener("click",()=>action(b.dataset.service,b.dataset.action)));
-$("deployment-form").addEventListener("submit",async e=>{e.preventDefault();try{const r=await fetch("/api/manage/deployment",{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf()},body:JSON.stringify({domain:$("deployment-domain").value,certbot_email:$("deployment-email").value})});const d=await r.json();if(!r.ok)throw Error(d.error||"保存失败");show("全局部署配置已保存");await load();}catch(e){show(e.message,true);}});$("refresh-status").addEventListener("click",load);$("reboot-from-manage").addEventListener("click",async()=>{if(!confirm("确定重启服务器（需确认）吗？"))return;try{const r=await fetch("/api/manage/server/reboot",{method:"POST",headers:{"X-CSRF-Token":csrf()}});const d=await r.json();if(!r.ok)throw Error(d.error||"重启失败");show("服务器重启命令已发送");}catch(e){show(e.message,true);}});
-load();setInterval(load,10000);
-</script></body></html>"""
-
-
 USER_HTML = """<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>用户详情 · Trojan-Go Insight</title><link rel="stylesheet" href="/static/semantic.min.css"><link rel="stylesheet" href="/static/panel.css"></head>
@@ -872,24 +710,6 @@ class Handler(BaseHTTPRequestHandler):
                 settings["csrf"] = csrf_token(self._session_value() or "")
                 self._json(settings)
             return
-        if path == "/api/deployment/preflight":
-            if self._require_api_auth():
-                result = deployment_preflight()
-                result["csrf"] = csrf_token(self._session_value() or "")
-                self._json(result)
-            return
-        if path in ("/api/deployment/status", "/api/deployment/jobs"):
-            if self._require_api_auth():
-                try:
-                    result=agent({"action": "jobs" if path.endswith("/jobs") else "status"}); result["csrf"]=csrf_token(self._session_value() or ""); self._json(result)
-                except Exception as exc: self._json({"error": str(exc)}, HTTPStatus.SERVICE_UNAVAILABLE)
-            return
-        if path == "/api/manage/status":
-            if self._require_api_auth():
-                status = managed_status()
-                status["csrf"] = csrf_token(self._session_value() or "")
-                self._json(status)
-            return
         if path == "/api/history/system":
             if self._require_api_auth():
                 self._json({"history": STATS.system_history(), "retention_hours": 24})
@@ -918,49 +738,6 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/logout":
             secure = "; Secure" if COOKIE_SECURE else ""
             self._redirect("/login", f"panel_session=; Path=/; Max-Age=0{secure}; HttpOnly; SameSite=Strict")
-            return
-        if path == "/api/deployment/preflight":
-            session = self._session_value()
-            if not session:
-                self._json({"error": "authentication required"}, HTTPStatus.UNAUTHORIZED)
-                return
-            if not hmac.compare_digest(self.headers.get("X-CSRF-Token", ""), csrf_token(session)):
-                self._json({"error": "invalid CSRF token"}, HTTPStatus.FORBIDDEN)
-                return
-            result = deployment_preflight()
-            job = record_deployment_job("环境预检", "passed" if result["passed"] else "warning", result["checks"])
-            self._json({"ok": True, "job": job, **result})
-            return
-        if path == "/api/manage/deployment":
-            session = self._session_value()
-            if not session:
-                self._json({"error": "authentication required"}, HTTPStatus.UNAUTHORIZED)
-                return
-            if not hmac.compare_digest(self.headers.get("X-CSRF-Token", ""), csrf_token(session)):
-                self._json({"error": "invalid CSRF token"}, HTTPStatus.FORBIDDEN)
-                return
-            try:
-                length = min(4096, int(self.headers.get("Content-Length", "0")))
-                payload = json.loads(self.rfile.read(length).decode("utf-8"))
-                self._json({"ok": True, **save_deployment_config(payload)})
-            except (ValueError, TypeError, json.JSONDecodeError) as exc:
-                self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
-            except OSError as exc:
-                self._json({"error": f"无法保存部署配置：{exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
-            return
-        if path == "/api/deployment/run":
-            session=self._session_value()
-            if not session: self._json({"error":"authentication required"},HTTPStatus.UNAUTHORIZED); return
-            if not hmac.compare_digest(self.headers.get("X-CSRF-Token",""),csrf_token(session)): self._json({"error":"invalid CSRF token"},HTTPStatus.FORBIDDEN); return
-            try: self._json(agent({"action":"deploy"}),HTTPStatus.ACCEPTED)
-            except Exception as exc: self._json({"error":str(exc)},HTTPStatus.SERVICE_UNAVAILABLE)
-            return
-        if path == "/api/deployment/restart":
-            session=self._session_value()
-            if not session: self._json({"error":"authentication required"},HTTPStatus.UNAUTHORIZED); return
-            if not hmac.compare_digest(self.headers.get("X-CSRF-Token",""),csrf_token(session)): self._json({"error":"invalid CSRF token"},HTTPStatus.FORBIDDEN); return
-            try: self._json(agent({"action":"restart"}))
-            except Exception as exc: self._json({"error":str(exc)},HTTPStatus.SERVICE_UNAVAILABLE)
             return
         if path == "/api/manage/server/reboot":
             session = self._session_value()
